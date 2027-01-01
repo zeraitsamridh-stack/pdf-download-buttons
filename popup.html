@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PDF Download Buttons</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="header">
+      <img class="logo" src="icons/icon48.png" alt="" width="30" height="30" />
+      <div class="titles">
+        <h1>PDF Download Buttons</h1>
+        <p id="status" class="subtitle">Checking this page…</p>
+      </div>
+      <label class="switch" title="Enable or pause buttons on all pages">
+        <input type="checkbox" id="enabled" aria-label="Enable PDF download buttons" />
+        <span class="track"></span>
+      </label>
+    </header>
+
+    <main>
+      <section class="card" aria-labelledby="count-label">
+        <div class="count-row">
+          <span id="count" class="count">–</span>
+          <span id="count-label" class="count-label">PDFs found on this page</span>
+        </div>
+        <ul id="pdf-list" class="pdf-list" hidden></ul>
+        <button id="download-all" class="btn-primary" type="button" disabled>Download all</button>
+        <p id="page-note" class="note" hidden></p>
+      </section>
+
+      <section class="card options" aria-labelledby="options-title">
+        <h2 id="options-title">Options</h2>
+        <label class="option">
+          <input type="checkbox" id="showLabels" />
+          <span>Show text labels on buttons</span>
+        </label>
+        <label class="option">
+          <input type="checkbox" id="showEmbeds" />
+          <span>Add a button to embedded PDF viewers</span>
+        </label>
+        <label class="option">
+          <input type="checkbox" id="saveAs" />
+          <span>Ask where to save each file</span>
+        </label>
+      </section>
+    </main>
+
+    <script src="settings.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

@@ -1,0 +1,16 @@
+# Dependencies / build output (the extension itself has no build step)
+node_modules/
+dist/
+*.zip
+*.crx
+*.pem
+
+# Test artefacts
+test-output/
+screenshots/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
