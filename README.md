@@ -8,7 +8,7 @@ A Chrome extension (Manifest V3) that automatically detects PDF links on web pag
 
 ## Features
 
-- **Automatic detection** — scans every page you visit for links that point to PDFs (see [how detection works](#how-detection-works)).
+- **Automatic detection** — scans pages and their accessible frames for links that point to PDFs (see [how detection works](#how-detection-works)).
 - **One-click downloads** — a compact red download button is inserted right after each PDF link. Clicking it saves the file through Chrome's download manager, so server-provided filenames (`Content-Disposition`) and cookies are respected.
 - **Embedded PDF viewers** — pages that embed a PDF in an `<iframe>`, `<embed>` or `<object>` get a floating **Download PDF** button in the corner of the viewer.
 - **Works on dynamic pages** — a `MutationObserver` picks up PDF links added later (single-page apps, infinite scroll, lazy-loaded content, tabs, accordions).
@@ -25,7 +25,7 @@ A Chrome extension (Manifest V3) that automatically detects PDF links on web pag
 4. Click **Load unpacked** and select the folder containing `manifest.json`.
 5. Open a page with PDF links. Tabs that were already open before installing need a reload; new tabs are scanned automatically.
 
-> Requires Chrome 102 or newer (Manifest V3 with promise-based APIs).
+> Requires Chrome 106 or newer (Manifest V3 with promise-based APIs).
 
 ## Usage
 
@@ -64,8 +64,14 @@ Deliberately **not** detected, to avoid false buttons:
 
 - Paths that merely contain `.pdf` in the middle: `/docs/report.pdf/view`
 - Search queries that mention PDF: `/search?q=pdf`
-- `#fragment` links, `mailto:` / `javascript:` URLs, `blob:` URLs
+- `#fragment` links and `mailto:` / `javascript:` URLs
 - The page you are on when it is itself a PDF opened in Chrome's built-in viewer (Chrome does not run extensions there — use the viewer's own download button)
+
+## Additional detection in 1.1
+
+- PDF response headers detect extensionless endpoints and fetch/XHR-based viewers, with a floating download button when there is no visible PDF link.
+- Existing link or embed attribute changes trigger re-detection and removal of stale buttons.
+- Accessible frame contents, known viewer wrapper URLs, and available PDF Blob/data links are supported. Native browser PDF tabs still cannot receive an injected button; the extension toolbar popup can show observed PDF responses.
 
 ## How downloads work
 
@@ -78,10 +84,12 @@ Deliberately **not** detected, to avoid false buttons:
 | Permission | Why it is needed |
 | --- | --- |
 | `downloads` | To save the PDF when you click a button or **Download all**. |
-| `storage` | To remember your options with `chrome.storage.sync`. |
+| `storage` | To remember options and keep per-tab PDF response URLs in session storage. |
+| `webRequest` | Observe response headers for files actually requested by the browser. |
+| `webNavigation` | Clear stale detections on navigation and enumerate frames for the popup. |
 | Host permissions (`<all_urls>`) | To run the content script that finds PDF links on any site you visit, and to let the popup ask the active tab what it found. |
 
-The extension has no servers, no analytics, and never sends page content anywhere.
+The extension has no servers or analytics. Observed PDF response URLs are kept in extension session storage for the current tab, capped at 100; they are cleared on navigation or tab closure. No arbitrary HTTP crawling; a limited same-origin HEAD request can verify a link explicitly labelled PDF. Blob/data PDFs are handled locally when available.
 
 ## Project structure
 
@@ -148,8 +156,8 @@ Environment variables:
 
 - **PDF tabs themselves:** when the active tab is a PDF opened in Chrome's built-in viewer, extensions don't run, so no button is added. Use Chrome's viewer toolbar or the popup on the page that links to it.
 - **Restricted pages:** `chrome://` pages, the Chrome Web Store and other extensions' pages can't be scanned. The popup explains this when opened there.
-- **URLs with no PDF hint:** links like `/download/1234` or `/file?id=42` can't be recognised as PDFs without requesting them, which the extension deliberately doesn't do. They are still detected if the link carries `type="application/pdf"` or `download="something.pdf"`.
-- **Cross-origin iframes:** only the top-level document is scanned, not content inside third-party iframes.
+- **Unvisited URLs with no PDF hint:** arbitrary links are not fetched speculatively. Explicit PDF-labelled same-origin links are checked with a bounded HEAD request; once a GET returns PDF response headers, the extension detects that URL.
+- **Frames:** accessible child frames are scanned; browser-restricted or sandboxed frames can still be inaccessible.
 - **Links that are really viewers:** a URL that only wraps a PDF (for example a third-party document viewer with the PDF URL in a query parameter) is detected by the query-parameter rule, but the downloaded file may be the viewer's HTML page rather than the PDF. The button tooltip shows the file name it expects; check the download if in doubt.
 - **One-time / referer-protected links:** a few servers reject download requests that don't come from a click on their own page. The page-context fallback covers cookie-authenticated links that allow CORS or are same-origin; otherwise the button shows an amber warning.
 

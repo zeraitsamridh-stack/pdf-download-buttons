@@ -14,7 +14,7 @@
 
   const BTN_CLASS = 'pdfdl-btn';
   const OVERLAY_CLASS = 'pdfdl-overlay';
-  const EMBED_SELECTOR = 'iframe[src], embed[src], object[data]';
+  const EMBED_SELECTOR = 'iframe[src], embed[src], object';
   const PDF_MIME_RE = /^application\/pdf\s*(;|$)/i;
   const PDF_EXT_RE = /\.pdf$/i;
 
@@ -34,6 +34,13 @@
   let overlayInterval = null;
   let overlayRaf = 0;
 
+  const inlineButtons = new Map();
+  const localPdfUrls = new Set();
+  const checkingLocal = new Set();
+  const checkedHints = new Set();
+  const confirmedHints = new Set();
+  let networkPdfs = [];
+  let networkPanel = null;
   const overlays = new Map(); // embed element -> overlay button
   const resetTimers = new WeakMap(); // button -> timeout id for state reset
   const baselineTitles = new WeakMap(); // button -> default tooltip
@@ -59,7 +66,18 @@
     } catch {
       return null;
     }
+    if (url.protocol === 'blob:' || url.protocol === 'data:') return url.href;
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    // Unwrap only known viewer conventions, not ordinary download endpoints.
+    const googleViewer = url.hostname === 'docs.google.com' && /\/(gview|viewer)\/?$/.test(url.pathname);
+    const pdfJsViewer = /\/viewer\.html$/i.test(url.pathname);
+    const nested = googleViewer ? url.searchParams.get('url') : pdfJsViewer ? url.searchParams.get('file') : null;
+    if (nested) {
+      try {
+        const target = new URL(nested, url.href);
+        if (/^https?:$/.test(target.protocol)) return target.href;
+      } catch {}
+    }
     return url.href;
   }
 
@@ -133,7 +151,28 @@
     } catch {
       return false;
     }
+    if (url.protocol === 'data:') return /^data:application\/pdf[;,]/i.test(url.href);
+    if (url.protocol === 'blob:') {
+      if (localPdfUrls.has(url.href)) return true;
+      if (!checkingLocal.has(url.href)) {
+        checkingLocal.add(url.href);
+        fetch(url.href).then(async response => {
+          if (!response.ok) return;
+          const bytes = new Uint8Array(await (await response.blob()).slice(0, 1024).arrayBuffer());
+          if (new TextDecoder().decode(bytes).includes('%PDF-')) {
+            localPdfUrls.add(url.href);
+            pendingFullScan = true;
+            scheduleScan();
+          }
+        }).catch(() => {});
+      }
+      return false;
+    }
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
+    const resolved = resolveUrl(raw, base);
+    if (resolved !== url.href && resolved) return true;
+    url.hash = '';
+    if (confirmedHints.has(url.href) || networkPdfs.some(pdf => pdf.url === url.href)) return true;
 
     const pathname = safeDecode(url.pathname).replace(/\/+$/, '');
     if (PDF_EXT_RE.test(pathname)) return true;
@@ -158,6 +197,27 @@
     const download = (anchor.getAttribute('download') || '').trim();
     if (download && PDF_EXT_RE.test(download)) return true;
 
+    // For explicit PDF-looking labels only, a bounded same-origin HEAD can
+    // verify an otherwise opaque URL without downloading its body. Never crawl
+    // unrelated links, cross-origin endpoints, or submit forms.
+    if (/\bpdf\b/i.test((anchor.textContent || '') + ' ' + (anchor.getAttribute('aria-label') || '') + ' ' + (anchor.title || ''))) {
+      const raw = resolveUrl(href, anchor.baseURI);
+      if (raw && /^https?:/i.test(raw)) {
+        const target = new URL(raw); target.hash = '';
+        if (target.origin === location.origin && checkedHints.size < 32 && !checkedHints.has(target.href)) {
+          checkedHints.add(target.href);
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 5000);
+          fetch(target.href, { method: 'HEAD', credentials: 'same-origin', redirect: 'error', signal: controller.signal })
+            .then(response => {
+              const mime = response.headers.get('content-type') || '';
+              if (response.ok && PDF_MIME_RE.test(mime)) {
+                confirmedHints.add(target.href); pendingFullScan = true; scheduleScan();
+              }
+            }).catch(() => {}).finally(() => clearTimeout(timer));
+        }
+      }
+    }
     return false;
   }
 
@@ -247,13 +307,15 @@
 
   /** Add an inline button right after a PDF link (idempotent). */
   function attachButton(anchor) {
-    const next = anchor.nextElementSibling;
-    if (next && next.classList.contains(BTN_CLASS)) return;
+    const old = inlineButtons.get(anchor);
+    if (old?.isConnected && anchor.nextElementSibling === old && old.dataset.url === resolveUrl(anchor.getAttribute('href'), anchor.baseURI)) return;
+    if (old) old.remove();
 
     const url = resolveUrl(anchor.getAttribute('href'), anchor.baseURI);
     if (!url) return;
 
     const btn = createButton('inline');
+    btn.dataset.url = url;
     btn.classList.toggle('pdfdl-has-label', settings.showLabels);
 
     // Prefer an explicit download="report.pdf" name when the link provides one.
@@ -261,14 +323,17 @@
     const name = PDF_EXT_RE.test(downloadName) ? downloadName : describeUrl(url);
     btn.title = `Download ${name}`;
     btn.setAttribute('aria-label', btn.title);
+    baselineTitles.set(btn, btn.title);
 
     btn.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
-      handleDownload(btn, resolveUrl(anchor.getAttribute('href'), anchor.baseURI) || url);
+      const current = resolveUrl(anchor.getAttribute('href'), anchor.baseURI);
+      if (current && isPdfAnchor(anchor)) handleDownload(btn, current);
     });
 
     anchor.insertAdjacentElement('afterend', btn);
+    inlineButtons.set(anchor, btn);
   }
 
   function refreshLabels() {
@@ -278,7 +343,8 @@
   }
 
   function removeAllButtons() {
-    document.querySelectorAll(`.${BTN_CLASS}:not(.${OVERLAY_CLASS})`).forEach((btn) => btn.remove());
+    for (const btn of inlineButtons.values()) btn.remove();
+    inlineButtons.clear();
   }
 
   // ---------------------------------------------------------------------------
@@ -300,6 +366,11 @@
     if (!url || btn.dataset.state === 'busy') return;
     setButtonState(btn, 'busy');
 
+    if (/^(blob|data):/i.test(url)) {
+      try { await inPageDownload(url); setButtonState(btn, 'done'); }
+      catch (error) { setButtonState(btn, 'error', error.message); }
+      return;
+    }
     const result = await requestBackgroundDownload(url);
     if (result.ok) {
       setButtonState(btn, 'done');
@@ -321,7 +392,8 @@
     const response = await fetch(url, { credentials: 'include' });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const blob = await response.blob();
-    if (blob.type && !/pdf|octet-stream/i.test(blob.type)) {
+    const signature = new TextDecoder().decode(await blob.slice(0, 1024).arrayBuffer());
+    if (!signature.includes('%PDF-')) {
       throw new Error('The server did not return a PDF');
     }
 
@@ -372,6 +444,11 @@
 
   function scan(root) {
     if (!settings.enabled) return;
+    for (const [anchor, btn] of inlineButtons) {
+      if (!anchor.isConnected || !isPdfAnchor(anchor) || !resolveUrl(anchor.getAttribute('href'), anchor.baseURI)) {
+        btn.remove(); inlineButtons.delete(anchor);
+      }
+    }
     const scope = root && root.nodeType === Node.ELEMENT_NODE ? root : document;
     const anchors = [];
     if (scope instanceof HTMLAnchorElement && scope.hasAttribute('href')) anchors.push(scope);
@@ -384,7 +461,7 @@
   function startObserver() {
     if (observer) return;
     observer = new MutationObserver(onMutations);
-    observer.observe(document.documentElement, { childList: true, subtree: true });
+    observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['href','src','data','type','download','value','name'] });
   }
 
   function stopObserver() {
@@ -396,9 +473,14 @@
   function onMutations(mutations) {
     let dirty = false;
     for (const mutation of mutations) {
+      if (mutation.target instanceof Element && mutation.target.closest('.pdfdl-network-panel')) continue;
+      if (mutation.type === 'attributes') {
+        pendingFullScan = true; dirty = true; continue;
+      }
+      if (mutation.removedNodes.length) { pendingFullScan = true; dirty = true; }
       for (const node of mutation.addedNodes) {
         if (node.nodeType !== Node.ELEMENT_NODE) continue;
-        if (node.classList.contains(BTN_CLASS)) continue; // our own button
+        if (node.classList.contains(BTN_CLASS) || node.classList.contains('pdfdl-network-panel')) continue; // our own button
         pendingRoots.add(node);
         dirty = true;
       }
@@ -435,6 +517,7 @@
       }
     }
     updateOverlays();
+    updateNetworkPanel();
   }
 
   // ---------------------------------------------------------------------------
@@ -449,10 +532,11 @@
 
     const live = new Set();
     for (const el of document.querySelectorAll(EMBED_SELECTOR)) {
-      if (!overlays.has(el)) {
-        if (!isPdfEmbed(el)) continue;
-        const url = embedUrl(el);
-        if (!url) continue;
+      if (!isPdfEmbed(el)) continue;
+      const url = embedUrl(el);
+      if (!url) continue;
+      if (!overlays.has(el) || overlays.get(el).dataset.url !== url || !overlays.get(el).isConnected) {
+        overlays.get(el)?.remove();
         overlays.set(el, createOverlayButton(el, url));
       }
       live.add(el);
@@ -472,6 +556,7 @@
 
   function createOverlayButton(el, url) {
     const btn = createButton('overlay');
+    btn.dataset.url = url;
     btn.classList.add('pdfdl-offscreen'); // shown once positioned
     btn.title = `Download ${describeUrl(url)}`;
     btn.setAttribute('aria-label', btn.title);
@@ -479,7 +564,8 @@
     btn.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
-      handleDownload(btn, embedUrl(el) || url);
+      const current = embedUrl(el);
+      if (current && isPdfEmbed(el)) handleDownload(btn, current);
     });
     document.documentElement.appendChild(btn);
     return btn;
@@ -561,6 +647,7 @@
     startObserver();
     scan(document);
     updateOverlays();
+    updateNetworkPanel();
   }
 
   function disable() {
@@ -573,11 +660,12 @@
     pendingFullScan = false;
     removeAllButtons();
     removeAllOverlays();
+    networkPanel?.remove(); networkPanel = null;
   }
 
   function applySettings(next) {
     const previous = settings;
-    settings = { ...PDFDL_DEFAULTS, ...next };
+    settings = { ...settings, ...next };
 
     if (!settings.enabled) {
       if (previous.enabled) disable();
@@ -589,6 +677,7 @@
     }
     if (previous.showLabels !== settings.showLabels) refreshLabels();
     if (previous.showEmbeds !== settings.showEmbeds) updateOverlays();
+    updateNetworkPanel();
   }
 
   // ---------------------------------------------------------------------------
@@ -621,12 +710,53 @@
     return [...seen.values()];
   }
 
+  // A viewer can fetch PDF bytes without exposing a link or embed. Offer those
+  // verified network URLs in a compact, top-frame-only download panel.
+  function updateNetworkPanel() {
+    if (window !== window.top) return;
+    const key = raw => { try { const u = new URL(raw); u.hash = ''; return u.href; } catch { return raw; } };
+    const domUrls = new Set(collectPdfs().map(pdf => key(pdf.url)));
+    for (const el of document.querySelectorAll(EMBED_SELECTOR)) {
+      if (isPdfEmbed(el)) { const url = embedUrl(el); if (url) domUrls.add(key(url)); }
+    }
+    const missing = settings.enabled ? networkPdfs.filter(pdf => !domUrls.has(key(pdf.url))) : [];
+    const signature = JSON.stringify(missing.map(pdf => pdf.url));
+    if (networkPanel?.isConnected && networkPanel.dataset.signature === signature) return;
+    networkPanel?.remove(); networkPanel = null;
+    if (!missing.length) return;
+    const panel = document.createElement('div');
+    panel.className = 'pdfdl-network-panel';
+    panel.dataset.signature = signature;
+    for (const pdf of missing) {
+      const btn = createButton('inline');
+      btn.classList.add('pdfdl-has-label');
+      btn.querySelector('.pdfdl-label').textContent = 'Download ' + (pdf.file || 'PDF');
+      btn.title = 'Download ' + (pdf.file || 'PDF');
+      btn.setAttribute('aria-label', btn.title);
+      baselineTitles.set(btn, btn.title);
+      btn.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); handleDownload(btn, pdf.url); });
+      panel.appendChild(btn);
+    }
+    document.documentElement.appendChild(panel);
+    networkPanel = panel;
+  }
+
+  function acceptNetwork(pdfs) {
+    networkPdfs = Array.isArray(pdfs) ? pdfs : [];
+    if (settings.enabled) { pendingFullScan = true; scheduleScan(); }
+  }
+
   function getPageState() {
     const pdfs = collectPdfs();
     return { enabled: settings.enabled, pdfs };
   }
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (message?.type === 'NETWORK_PDFS') { acceptNetwork(message.pdfs); return false; }
+    if (message?.type === 'DOWNLOAD_LOCAL_PDF' && /^(blob|data):/i.test(message.url || '')) {
+      inPageDownload(message.url).then(() => sendResponse({ ok: true }), error => sendResponse({ ok: false, error: error.message }));
+      return true;
+    }
     if (!message || message.type !== 'GET_PAGE_STATE') return false;
     sendResponse(getPageState());
     return false;
@@ -645,6 +775,7 @@
     }
 
     if (settings.enabled) enable();
+    chrome.runtime.sendMessage({ type: 'GET_NETWORK_PDFS' }).then(result => acceptNetwork(result?.pdfs)).catch(() => {});
 
     chrome.storage.onChanged.addListener((changes, areaName) => {
       if (areaName !== 'sync') return;

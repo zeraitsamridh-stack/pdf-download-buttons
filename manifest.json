@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "PDF Download Buttons",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Automatically detects PDF links on web pages and adds one-click download buttons next to them.",
-  "minimum_chrome_version": "102",
+  "minimum_chrome_version": "106",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
@@ -23,15 +23,30 @@
   "background": {
     "service_worker": "background.js"
   },
-  "permissions": ["downloads", "storage"],
-  "host_permissions": ["<all_urls>"],
+  "permissions": [
+    "downloads",
+    "storage",
+    "webRequest",
+    "webNavigation"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["settings.js", "content.js"],
-      "css": ["content.css"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "settings.js",
+        "content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
       "run_at": "document_idle",
-      "all_frames": false
+      "all_frames": true,
+      "match_about_blank": true
     }
   ]
 }
