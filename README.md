@@ -1,6 +1,6 @@
 # PDF Download Buttons
 
-A Chrome extension (Manifest V3) that automatically detects PDF links on web pages and adds a one-click **download button** next to each one. No more opening a PDF in the browser viewer just to hit save — and no more hunting through pages for the files you want.
+A Chrome extension (Manifest V3) that automatically detects PDF and CBR comic archive links on web pages and adds a one-click **download button** next to each one. No more opening a PDF in the browser viewer just to hit save — and no more hunting through pages for the files you want.
 
 <p align="center">
   <img src="docs/popup.png" alt="Popup showing 8 detected PDFs with download buttons and options" width="344">
@@ -47,6 +47,10 @@ The button briefly shows its progress: a spinner while the download is being sta
 | Ask where to save each file | off | Opens the "Save as" dialog for every download instead of saving silently. |
 
 Settings are stored with `chrome.storage.sync` (so they follow your Chrome profile) and apply to open tabs immediately — no reload needed.
+
+## CBR comic archive support (1.2)
+
+CBR links are recognized case-insensitively in URL paths, query filenames, and download attributes. CBR-specific MIME types and binary/RAR responses with an explicit CBR filename also work. Generic RAR archives without a CBR hint are not treated as comics. The same inline buttons, popup, dynamic-page monitoring, and download flow apply to both formats. The extension does not open or unpack comic archives.
 
 ## How detection works
 

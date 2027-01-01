@@ -91,9 +91,10 @@ function responsePdf(details) {
   const plain = /filename\s*=\s*(?:"([^"]+)"|([^;]+))/i.exec(disposition);
   if (extended) { try { file = decodeURIComponent(extended[1].trim()); } catch {} }
   if (!file && plain) file = (plain[1] || plain[2]).trim();
-  if (type !== 'application/pdf' && !(type === 'application/octet-stream' && /\.pdf$/i.test(file))) return null;
-  if (!file) { try { file = decodeURIComponent(new URL(details.url).pathname.split('/').pop()); } catch {} }
-  if (!/\.pdf$/i.test(file)) file = 'document.pdf';
+  const kind = pdfdlResponseKind(type, file, details.url);
+  if (!kind) return null;
+  if (!file) file = pdfdlUrlName(details.url);
+  if (!file.toLowerCase().endsWith('.' + kind)) file = kind === 'cbr' ? 'comic.cbr' : 'document.pdf';
   return { url: canonical(details.url), label: file, file, frameId: details.frameId, network: true };
 }
 async function publish(tabId, pdfs) {
@@ -145,14 +146,18 @@ async function getTabPdfs(tabId) {
       if (!seen.has(key)) seen.set(key, { ...pdf, frameId: result.frameId });
     }
   }
-  for (const pdf of network) if (!seen.has(pdf.url)) seen.set(pdf.url, pdf);
+  for (const pdf of network) {
+    const existing = seen.get(pdf.url);
+    if (!existing) seen.set(pdf.url, pdf);
+    else if (PDFDL_CBR_EXT_RE.test(pdf.file)) seen.set(pdf.url, { ...existing, file: pdf.file });
+  }
   if (!seen.size && !results.some(r => r?.state)) {
     // A native PDF viewer cannot host content scripts. A direct PDF URL can
     // still be offered from the toolbar, even if it opened before installation.
     const tab = await chrome.tabs.get(tabId).catch(() => null);
     try {
       const url = new URL(tab?.url);
-      if (/^https?:$/.test(url.protocol) && /\.pdf$/i.test(decodeURIComponent(url.pathname))) {
+      if (/^https?:$/.test(url.protocol) && PDFDL_FILE_EXT_RE.test(decodeURIComponent(url.pathname))) {
         const file = decodeURIComponent(url.pathname.split('/').pop());
         seen.set(url.href, { url: url.href, label: file, file });
       }

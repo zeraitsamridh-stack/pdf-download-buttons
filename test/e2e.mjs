@@ -154,6 +154,14 @@ function startServer() {
       res.end(PAGE_HTML);
       return;
     }
+    if (['/comics/issue.CBR', '/comics/opaque'].includes(url.pathname)) {
+      // Synthetic RAR-signature fixture: verify transfer without unpacking.
+      const body = Buffer.from([82,97,114,33,26,7,0,0,1,2,3]);
+      const name = url.pathname.endsWith('.CBR') ? 'issue.CBR' : 'opaque-comic.cbr';
+      res.writeHead(200, { 'Content-Type': 'application/vnd.comicbook-rar', 'Content-Disposition': 'attachment; filename="' + name + '"', 'Content-Length': body.length });
+      res.end(body);
+      return;
+    }
     const pdf = pdfRoutes.get(url.pathname);
     if (pdf) {
       const body = buildPdf(`PDF Download Buttons fixture: ${pdf.name}`);
@@ -643,6 +651,15 @@ async function main() {
     await waitFor(async () => await page.eval("document.getElementById('blob-regression').nextElementSibling?.classList.contains('pdfdl-btn')"), 'blob identified from bytes');
     await page.eval("(() => { const f=document.createElement('iframe'); f.id='frame-regression'; f.srcdoc='<a id=inner href=/docs/report.pdf>PDF</a>'; document.body.append(f); })()");
     await waitFor(async () => await page.eval("document.getElementById('frame-regression').contentDocument?.getElementById('inner')?.nextElementSibling?.classList.contains('pdfdl-btn')"), 'nested frame scanned');
+    step('CBR: dynamically added comic link, verified response and correct file bytes');
+    await page.eval("(() => { const a=document.createElement('a'); a.id='comic-regression'; a.href='/comics/issue.CBR?token=123'; a.textContent='Comic'; document.body.append(a); })()");
+    await waitFor(async () => await page.eval("document.getElementById('comic-regression').nextElementSibling?.classList.contains('pdfdl-btn')"), 'CBR link button');
+    await page.eval("document.getElementById('comic-regression').nextElementSibling.click()");
+    await waitFor(async () => (await listDownloads()).includes('issue.CBR'), 'CBR saved');
+    const comic = await readFile(path.join(downloadDir, 'issue.CBR'));
+    assert.deepEqual([...comic.subarray(0,7)], [82,97,114,33,26,7,0]);
+    await page.eval("fetch('/comics/opaque').then(r=>r.arrayBuffer()).then(()=>true)");
+    await waitFor(async () => await page.eval("[...document.querySelectorAll('.pdfdl-network-panel button')].some(b=>b.title.includes('opaque-comic.cbr'))"), 'CBR network panel button');
     console.log('\nAll end-to-end checks passed.');
   } catch (error) {
     console.error('\nE2E FAILED:', error && error.stack ? error.stack : error);

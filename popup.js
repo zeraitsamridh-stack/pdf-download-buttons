@@ -32,10 +32,10 @@ function filenameOf(rawUrl) {
     } catch {
       name = last;
     }
-    if (/\.pdf$/i.test(name)) return name;
+    if (PDFDL_FILE_EXT_RE.test(name)) return name;
     for (const value of url.searchParams.values()) {
       const trimmed = value.trim();
-      if (/\.pdf$/i.test(trimmed)) return trimmed.split(/[\\/]/).pop() || trimmed;
+      if (PDFDL_FILE_EXT_RE.test(trimmed)) return trimmed.split(/[\\/]/).pop() || trimmed;
     }
     return name;
   } catch {
@@ -115,7 +115,8 @@ function render() {
   const count = pdfs.length;
 
   els.count.textContent = String(count);
-  els['count-label'].textContent = count === 1 ? 'PDF found on this page' : 'PDFs found on this page';
+  const hasCbr = pdfs.some(file => PDFDL_CBR_EXT_RE.test(file.file || '') || PDFDL_CBR_EXT_RE.test(filenameOf(file.url)));
+  els['count-label'].textContent = hasCbr ? (count === 1 ? 'File found on this page' : 'Files found on this page') : (count === 1 ? 'PDF found on this page' : 'PDFs found on this page');
   els.status.textContent = pageState.enabled ? 'Active on this page' : 'Paused — buttons are hidden';
 
   els['pdf-list'].hidden = count === 0;
@@ -124,7 +125,7 @@ function render() {
 
   els['page-note'].hidden = count > 0;
   if (count === 0) {
-    els['page-note'].textContent = 'No PDF links here yet. New ones are detected automatically as the page loads.';
+    els['page-note'].textContent = 'No PDF or CBR links here yet. New ones are detected automatically as the page loads.';
   }
 
   for (const pdf of pdfs) els['pdf-list'].appendChild(renderItem(pdf));
@@ -176,8 +177,8 @@ function secondaryOf(pdf, file) {
 async function requestDownload(pdf) {
   try {
     const response = /^(blob|data):/i.test(pdf.url)
-      ? await chrome.tabs.sendMessage(activeTab.id, { type: 'DOWNLOAD_LOCAL_PDF', url: pdf.url }, { frameId: pdf.frameId || 0 })
-      : await chrome.runtime.sendMessage({ type: 'DOWNLOAD_PDF', url: pdf.url });
+      ? await chrome.tabs.sendMessage(activeTab.id, { type: 'DOWNLOAD_LOCAL_PDF', url: pdf.url, filename: pdf.file }, { frameId: pdf.frameId || 0 })
+      : await chrome.runtime.sendMessage({ type: 'DOWNLOAD_PDF', url: pdf.url, filename: PDFDL_CBR_EXT_RE.test(pdf.file || '') && !PDFDL_CBR_EXT_RE.test(new URL(pdf.url).pathname) ? pdf.file : undefined });
     return response && typeof response === 'object'
       ? response
       : { ok: false, error: 'No response from the extension' };
