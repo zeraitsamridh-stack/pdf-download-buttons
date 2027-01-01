@@ -136,6 +136,7 @@ const PAGE_HTML = `<!DOCTYPE html>
 
 function startServer() {
   const pdfRoutes = new Map([
+    ['/document/opaque', { name: 'opaque.pdf', disposition: 'inline' }],
     ['/docs/report.pdf', { name: 'annual-report-2026.pdf', disposition: 'inline' }],
     ['/download', { name: 'invoice-2026.pdf', disposition: 'attachment' }],
     ['/files/notes.PDF', { name: 'notes-2026.pdf', disposition: 'attachment' }],
@@ -629,6 +630,19 @@ async function main() {
       assert.ok(bytes.subarray(0, 5).toString() === '%PDF-', `${file} should be a PDF`);
     }
 
+    step('Regression: changed links, opaque PDF response, blobs and nested frames');
+    await page.eval("document.getElementById('l1').href = '/about.html'");
+    await waitFor(async () => await page.eval("!document.getElementById('l1').nextElementSibling?.classList.contains('pdfdl-btn')"), 'stale button removed');
+    await page.eval("document.getElementById('l1').href = '/docs/report.pdf'");
+    await waitFor(async () => await page.eval("document.getElementById('l1').nextElementSibling?.classList.contains('pdfdl-btn')"), 'changed PDF href rescanned');
+    await page.eval("fetch('/document/opaque').then(r => r.arrayBuffer()).then(() => true)");
+    await waitFor(async () => await page.eval("!!document.querySelector('.pdfdl-network-panel button')"), 'network-only PDF download button');
+    await page.eval("document.querySelector('.pdfdl-network-panel button').click()");
+    await waitFor(async () => (await listDownloads()).includes('opaque.pdf'), 'opaque PDF saved');
+    await page.eval("(() => { const a=document.createElement('a'); a.id='blob-regression'; a.href=URL.createObjectURL(new Blob(['%PDF-1.4\\nfixture'],{type:'application/pdf'})); a.textContent='Blob'; document.body.append(a); })()");
+    await waitFor(async () => await page.eval("document.getElementById('blob-regression').nextElementSibling?.classList.contains('pdfdl-btn')"), 'blob identified from bytes');
+    await page.eval("(() => { const f=document.createElement('iframe'); f.id='frame-regression'; f.srcdoc='<a id=inner href=/docs/report.pdf>PDF</a>'; document.body.append(f); })()");
+    await waitFor(async () => await page.eval("document.getElementById('frame-regression').contentDocument?.getElementById('inner')?.nextElementSibling?.classList.contains('pdfdl-btn')"), 'nested frame scanned');
     console.log('\nAll end-to-end checks passed.');
   } catch (error) {
     console.error('\nE2E FAILED:', error && error.stack ? error.stack : error);

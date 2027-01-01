@@ -181,3 +181,21 @@
     animation: none !important;
   }
 }
+
+
+/* Real PDF responses with no visible URL: keep the affordance in the viewport. */
+.pdfdl-network-panel {
+  position: fixed !important;
+  z-index: 2147483647 !important;
+  bottom: 12px !important;
+  right: 12px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-end !important;
+  gap: 6px !important;
+  max-width: min(360px, 90vw) !important;
+  max-height: 36vh !important;
+  overflow: auto !important;
+}
+.pdfdl-network-panel .pdfdl-btn { max-width: 100% !important; }
+.pdfdl-network-panel .pdfdl-label { overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }

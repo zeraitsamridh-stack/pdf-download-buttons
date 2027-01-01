@@ -83,7 +83,7 @@ async function refreshPageState() {
 
   if (activeTab && Number.isInteger(activeTab.id)) {
     try {
-      pageState = await chrome.tabs.sendMessage(activeTab.id, { type: 'GET_PAGE_STATE' });
+      pageState = await chrome.runtime.sendMessage({ type: 'GET_TAB_PDFS', tabId: activeTab.id });
     } catch {
       pageState = null; // no content script here (restricted page or tab not reloaded yet)
     }
@@ -173,9 +173,11 @@ function secondaryOf(pdf, file) {
   }
 }
 
-async function requestDownload(url) {
+async function requestDownload(pdf) {
   try {
-    const response = await chrome.runtime.sendMessage({ type: 'DOWNLOAD_PDF', url });
+    const response = /^(blob|data):/i.test(pdf.url)
+      ? await chrome.tabs.sendMessage(activeTab.id, { type: 'DOWNLOAD_LOCAL_PDF', url: pdf.url }, { frameId: pdf.frameId || 0 })
+      : await chrome.runtime.sendMessage({ type: 'DOWNLOAD_PDF', url: pdf.url });
     return response && typeof response === 'object'
       ? response
       : { ok: false, error: 'No response from the extension' };
@@ -186,7 +188,7 @@ async function requestDownload(url) {
 
 async function downloadOne(pdf, btn) {
   if (btn.dataset.sent === '1') return;
-  const result = await requestDownload(pdf.url);
+  const result = await requestDownload(pdf);
   if (result.ok) {
     btn.dataset.sent = '1';
     btn.title = 'Download started';
@@ -213,7 +215,7 @@ async function downloadAll() {
 
   let started = 0;
   for (const pdf of pdfs) {
-    const result = await requestDownload(pdf.url);
+    const result = await requestDownload(pdf);
     if (result.ok) started++;
     await sleep(120); // give the download manager a moment between files
   }
